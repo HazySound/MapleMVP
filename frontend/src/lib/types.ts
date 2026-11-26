@@ -66,6 +66,8 @@ export interface PcRoomResult {
   conflict?: boolean
   /** 인게임 툴팁으로 확인한 이월 잔액. 저장해 두고 다음부터 이 값을 믿는다 */
   carry?: number | null
+  /** 새 MVP 패널 표(2026-11-19 리뉴얼)를 대조까지 맞춰 읽었다. 주별 인게임 금액이 확실하니 손으로는 PC방만 고친다 */
+  table?: boolean
 }
 
 /** 파이썬이 내려 주는 것: 원본 결제내역과 저장해 둔 PC방 보정값뿐이다 */

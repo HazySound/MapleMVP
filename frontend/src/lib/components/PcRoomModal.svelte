@@ -247,7 +247,7 @@
                  nexon: w && !w.unknown && !w.group ? g.collected + w.gapMin - cut : g.nexon }
       }),
       total, tierTh, pcTotal: gaps.reduce((s, g) => s + (dropAt[g.start]?.pc ?? g.amount), 0),
-      conflict: st?.conflict, carry: st?.carry,
+      conflict: st?.conflict, carry: st?.carry, table: !!direct,
     }
   }
 
@@ -258,6 +258,13 @@
       // 범위로만 아는 주는 최솟값을 금액으로, 범위는 옆에 따로 적는다
       const weeks = writeWeeks(rows.map(r => {
         const e = edited[r.start]
+        // 새 패널 표는 주별 인게임 금액을 대조로 확인했다. 고친 값은 PC방만 바꾸고 그 주 금액(인게임 − 수집)은 읽은 대로 둔다.
+        // 전에는 고친 값을 그 주 금액으로 저장해, 블랙 기준을 넘긴 주(인게임 0 · 결제 3,200,000)의 PC방 범위 단추를 누르면
+        // 결제가 다 실적에 든 것으로 바뀌었다. 넘긴 몫이 13주 합계와 이월에 두 번 잡혔다(2026-11-26 문의 #38)
+        if (e !== undefined && result?.table && !r.unknown && !r.group) {
+          const gap = r.gapMin ?? r.amount
+          return { start: r.start, gapMin: gap, gapMax: gap, pcMin: e, pcMax: e, unknown: false }
+        }
         if (e !== undefined) return { start: r.start, gapMin: e, gapMax: e, pcMin: e, pcMax: e, unknown: false }
         const gapMin = r.gapMin ?? r.amount
         // PC방이 아니라 수집 못 한 결제. 금액은 그대로 넣고 PC방 합계에서는 뺀다
