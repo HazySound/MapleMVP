@@ -30,6 +30,8 @@ export interface Base {
   last13: number[]          // 보정까지 더한 금액 (13주)
   /** 그 주 목요일 갱신에서 꺼내 쓴 이월 (13주). 그 금액이 그 주 사용 금액으로 채워진다 */
   used13: number[]
+  /** 인게임 맞추기로 저장한 금액 중 갱신 때 이월에서 채운 몫(13주). 구매내역으로 되짚은 used13은 저장한 주에서 0일 수 있다 */
+  refill13: number[]
   /**
    * 주마다 목표 계획에 낸 것으로 치는 금액(13주): 구매내역 + 보정. 블랙인 주에서 인게임이 수집보다 적으면(기준을 넘긴 몫이
    * 이월로만 갔다) 이월에 쌓였으니 구매한 금액 그대로 낸 것으로 친다(2026-10-16 사용자: 이월은 마일리지처럼 쌓여 있다)
@@ -78,13 +80,24 @@ export function buildBase(rows: Row[], saved: Record<string, number> = {},
                                                              { anchor: anchorOf(allStarts, saved) })
   const last13 = weeks.slice(-WINDOW)
   const tiers = weeks.map((_, k) => grade(weeks.slice(Math.max(0, k - WINDOW + 1), k + 1).reduce((a, x) => a + x, 0), held[k]).tier)
-  const paid = amounts.map((a, k) => Math.max(0, tiers[k] === BLACK && a < purchases[k] ? purchases[k] : a))
+  // 인게임 맞추기로 저장한 주의 '넥슨 − 수집 − PC방'은 목요일 갱신 때 이월에서 채운 몫이다. 13주 실적에는 들지만 낸 돈은 아니다.
+  // 계획은 짤 때 이미 이월을 넣고 짜서, 낸 금액에 넣으면 이월을 두 번 센다(2026-11-26 문의 #38: 반영 0 · 이월 사용 615,000인데
+  // '목표보다 615,000원 더 냈어요'). 수집 못 한 결제로 넣은 주(miss)와 합만 아는 묶음은 뺄 몫을 모르니 그대로 둔다
+  const refill = allStarts.map(s => {
+    const w = readWeek(saved, s)
+    return w && !w.unknown && !w.group && !w.miss ? Math.max(0, w.gapMin - w.pcMin) : 0
+  })
+  const paid = amounts.map((a0, k) => {
+    const a = a0 - refill[k]
+    return Math.max(0, tiers[k] === BLACK && a < purchases[k] ? purchases[k] : a)
+  })
   return {
     today, thisWeek,
     starts: allStarts.slice(-WINDOW),
     purchases: purchases.slice(-WINDOW),
     last13, carry, weekStartTier,
     used13: used.slice(-WINDOW),
+    refill13: refill.slice(-WINDOW),
     paid13: paid.slice(-WINDOW),
     tier13: tiers.slice(-WINDOW),
     current: tierNow(last13, carry),
@@ -451,8 +464,9 @@ export function makePlan(b: Base, target: TierKey, dateIso: string,
   const k = keep && mode !== 'reach' ? { ...keep, asNeeded: true } : keep
   // 새로 짤 때는 이번 주 결제를 뺀 13주와 이월로 짠다. 이번 주 칸에는 목요일에 채운 이월만 남고, 이번 주에 이월로 간 몫도 뺀다
   const now = b.last13.length - 1
-  const last13 = fresh ? [...b.last13.slice(0, now), b.used13[now]] : b.last13
-  const carry = fresh ? Math.max(0, b.carry - Math.max(0, paid - (b.last13[now] - b.used13[now]))) : b.carry
+  const usedNow = Math.max(b.used13[now], b.refill13[now])
+  const last13 = fresh ? [...b.last13.slice(0, now), usedNow] : b.last13
+  const carry = fresh ? Math.max(0, b.carry - Math.max(0, paid - (b.last13[now] - usedNow))) : b.carry
   const run = (f: Record<string, number>, tg: Tier, h: typeof hold) => planCalc(last13, tg, t, toOffsets(f), unit, k, carry, h)
   const own = new Set(Object.keys(fixed).map(offsetOf))
   const p = Object.keys(pins).length ? asAuto(run({ ...pins, ...fixed }, tier, hold), own, hold) : run(fixed, tier, hold)

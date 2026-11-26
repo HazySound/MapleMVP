@@ -334,3 +334,24 @@ describe('basisOf: 세워 둔 계획을 다시 짤지 가르는 자료 표시', 
     expect(basisOf(buildBase(rows, { ...SAVED, '2026-09-17': 1000 }, NOW))).not.toBe(basisOf(b))
   })
 })
+
+/**
+ * 2026-11-26 문의 #38: 새 패널 이번 주 반영 0 · 이월 사용 615,000. 인게임 맞추기로 이번 주 615,000(PC방 0)이 저장됐다.
+ * 이월에서 채운 몫은 13주 실적에는 들지만 계획의 '낸 금액'은 아니다
+ */
+describe('갱신 때 이월에서 채운 주', () => {
+  const thisWeek = '2026-09-24'
+  const saved = { ...SAVED, ...writeWeeks([{ start: thisWeek, gapMin: 615_000, gapMax: 615_000, pcMin: 0, pcMax: 0, unknown: false }]) }
+  const b = buildBase(rows, saved, NOW)
+
+  it('13주 실적에는 들고 낸 금액에는 안 든다', () => {
+    expect(b.last13.at(-1)).toBe(253_700 + 615_000)
+    expect(b.paid13.at(-1)).toBe(253_700)
+    expect((makePlan(b, 'red', '2026-11-18', {}) as any).spentThisWeek).toBe(253_700)
+  })
+
+  it('수집 못 한 결제로 넣은 금액은 낸 금액이다', () => {
+    const miss = { ...SAVED, ...writeWeeks([{ start: thisWeek, gapMin: 615_000, gapMax: 615_000, pcMin: 0, pcMax: 0, unknown: false, miss: true }]) }
+    expect(buildBase(rows, miss, NOW).paid13.at(-1)).toBe(253_700 + 615_000)
+  })
+})
