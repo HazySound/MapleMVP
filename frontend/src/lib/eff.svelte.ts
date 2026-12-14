@@ -47,8 +47,8 @@ export interface Snap {
   planned?: { label: string; what: string; pay: number; cost: number; back: number; loss: number }
 }
 
-/** 보관함에서 판매 완료한 구매 한 건. b: 한 번에 판 묶음(되돌리기 단위), price: 판 가격(억), um: 그때 1억당 받은 돈(엄 수수료 뺀 것), fee: 그때 경매장 수수료 */
-export interface Sale { b: string; price: number; um: number; fee: number; at: number }
+/** 보관함에서 판매 완료한 구매 한 건. b: 한 번에 판 묶음(되돌리기 단위), price: 판 가격(억), um: 그때 1억당 받은 돈(엄 수수료 뺀 것), fee: 그때 경매장 수수료. gone: 못 팔고 없어진 것(기간 만료 등, 판 가격 0) */
+export interface Sale { b: string; price: number; um: number; fee: number; at: number; gone?: true }
 
 /** 계산 결과 재사용(입력 → 결과). 최근 것만 둔다 */
 /** 선물식 단위 고르기(캐시) */
@@ -201,6 +201,11 @@ interface Saved {
   kept: Record<string, true>
   sold: Record<string, Sale>
   holdBase: number
+  /**
+   * 주 시작일 → 구매내역에 없이 쓴 캐시. '지금 캐시 잔액'을 충전 기록 − 구매내역보다 적게 적었을 때 그 차이다(2026-12-11 문의:
+   * 구매내역 없이 충전 기록만 80만이라 0으로 못 고침). ch: 적을 때 그 주 충전 합계(그 뒤에 더한 충전에서는 빼지 않는다)
+   */
+  cashOut: Record<string, { cash: number; ch: number }>
 }
 
 function fresh(): Saved {
@@ -214,7 +219,7 @@ function fresh(): Saved {
     hdOn: false, ptOn: false, ptBalance: 0, ptFrom: weekNow(),
     combo: {}, caps: {}, split: false, keep: { want: 'count', salesN: 5, sellCost: 2000, combo: {} },
     weekRoute: {},
-    kept: {}, sold: {}, holdBase: 0,
+    kept: {}, sold: {}, holdBase: 0, cashOut: {},
   }
 }
 
@@ -821,23 +826,24 @@ export function ledgerOf(rows: Row[], week: string, fee: number, tier: TierKey |
   const st = settle(lines, s.prices, cost, mk, creditSale, soldOf(lines))
   // 지금 설정 시세로 다시 센 회수와 견준다(판 것만, 크레딧 빼고). 수수료는 그 주 것 그대로 둬 시세 차이만 본다(2026-10-20 사용자)
   const nowP = { ...snapNow(fee).prices, fee: s.prices.fee }
-  const alt = own ? settle(lines, nowP, cost, mk).lines : st.lines
+  const alt = own ? settle(lines, nowP, cost, mk, undefined, soldOf(lines, true)).lines : st.lines
   const vsNow = st.lines.map((l, i) => ({ name: l.name, use: l.use, then: l.back, now: alt[i].back }))
     .filter(x => x.use !== 'none' && Math.abs(x.then - x.now) >= 1)
   return { ...st, vsNow, vsNowSum: vsNow.reduce((a, x) => a + x.then - x.now, 0), credit: cw, creditBuys: buys, creditTracked: tracked, funding, flow: f ?? null, snap: s, own: !!own, all, charges, chargeWon, estimated: !recs.length, shop }
 }
 
-/** 줄마다 보관함에서 판매 완료한 구매 건을 더한다 */
-function soldOf(lines: { key: string; use: Use; rows: string[] }[]): SoldSum {
+/** 줄마다 보관함에서 판매 완료한 구매 건을 더한다. goneOnly: 없어진 것만(시세 비교에서 시세 차이로 잡히지 않게) */
+function soldOf(lines: { key: string; use: Use; rows: string[] }[], goneOnly = false): SoldSum {
   const out: SoldSum = {}
   for (const l of lines) {
     if (l.use !== 'sell') continue
     for (const k of l.rows) {
       const s = eff.sold[k]
-      if (!s) continue
+      if (!s || (goneOnly && !s.gone)) continue
       const x = out[l.key] ??= { n: 0, meso: 0, won: 0 }
       const m = s.price * (1 - s.fee)
       x.n++; x.meso += m; x.won += m * s.um
+      if (s.gone) x.gone = (x.gone ?? 0) + 1
     }
   }
   return out
@@ -915,11 +921,24 @@ export function updateCharge(week: string, id: string, x: Partial<Charge>) {
   if (x.key && x.key !== c.key) {
     const o = payOptions().find(p => p.key === x.key)
     if (o) Object.assign(c, { key: o.key, name: o.name, off: o.off })
-  } else Object.assign(c, x)
+  } else {
+    if (x.cash != null && x.cash < c.cash) cutOut(week, c.cash - x.cash)
+    Object.assign(c, x)
+  }
   saveEff()
 }
 
+/** 잘못 적은 충전을 줄이면 그만큼은 '구매내역에 없이 쓴 캐시'도 아니었던 것이다. 같이 줄여 지금 잔액을 지킨다 */
+function cutOut(week: string, cash: number) {
+  for (const w of Object.keys(eff.cashOut).filter(w => w >= week).sort().reverse()) {
+    const o = eff.cashOut[w], t = Math.min(cash, o.cash)
+    o.cash -= t; cash -= t
+    if (o.cash <= 0) delete eff.cashOut[w]
+  }
+}
+
 export function removeCharge(week: string, id: string) {
+  cutOut(week, eff.charges[week]?.find(c => c.id === id)?.cash ?? 0)
   eff.charges[week] = (eff.charges[week] ?? []).filter(c => c.id !== id)
   if (!eff.charges[week].length) delete eff.charges[week]
   saveEff()
@@ -961,6 +980,8 @@ export interface WeekFlow {
   usedWon: number
   /** 기록한 충전보다 더 쓴 캐시(1:1로 셌다) */
   short: number
+  /** 구매내역에 없이 쓴 캐시(잔액을 직접 적게 고친 만큼) */
+  out: number
   left: number
   leftWon: number
 }
@@ -989,17 +1010,31 @@ export function cashFlow(rows: Row[], thisWeek: string) {
     const used = spent.get(w) ?? 0
     // 가진 캐시는 싼 것부터 쓴다(포인트로 충전한 0원 캐시가 먼저, 2026-11-08 사용자)
     const have = sum('cash'), won = takeLots(q, Math.min(used, have)), need = Math.max(0, used - have)
+    const charged = ch.reduce((a, c) => a + c.cash, 0), o = eff.cashOut[w]
+    const out = o ? Math.min(o.cash, Math.max(0, sum('cash') - Math.max(0, charged - o.ch))) : 0
+    takeLots(q, out)
     weeks[w] = {
-      start, charged: ch.reduce((a, c) => a + c.cash, 0), chargedWon: ch.reduce((a, c) => a + c.cash * (1 - c.off / 100), 0),
-      used, usedWon: won + need, short: need, left: sum('cash'), leftWon: sum('won'),
+      start, charged, chargedWon: ch.reduce((a, c) => a + c.cash * (1 - c.off / 100), 0),
+      used, usedWon: won + need, short: need, out, left: sum('cash'), leftWon: sum('won'),
     }
   }
   const last = weeks[thisWeek] ?? Object.values(weeks).at(-1)
   return { first, weeks, left: last?.left ?? 0, leftWon: last?.leftWon ?? 0, lots: q.map(x => ({ ...x })) }
 }
 
-/** 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 충전·구매 기록은 그대로 두고 흐름의 시작값을 맞춘다 */
+/**
+ * 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 충전·구매 기록은 그대로 두고 흐름의 시작값을 맞춘다.
+ * 시작값을 0까지 내려도 남으면 나머지는 이번 주에 구매내역 없이 쓴 캐시로 둔다(cashOut). 올릴 때는 그것부터 되돌린다
+ */
 export function setCashNow(rows: Row[], thisWeek: string, v: number) {
+  v = Math.max(0, Math.round(v))
+  for (const w of Object.keys(eff.cashOut).sort().reverse()) {
+    const f = cashFlow(rows, thisWeek)
+    if (!f || f.left >= v) break
+    const keep = (f.weeks[w]?.out ?? 0) - (v - f.left)
+    if (keep > 0) eff.cashOut[w].cash = keep
+    else delete eff.cashOut[w]
+  }
   // 기록보다 더 쓴 주가 있으면 시작값을 올린 만큼 다 남지 않아서 몇 번 맞춘다
   for (let i = 0; i < 5; i++) {
     const left = cashFlow(rows, thisWeek)?.left ?? eff.balance
@@ -1008,6 +1043,8 @@ export function setCashNow(rows: Row[], thisWeek: string, v: number) {
     if (next === eff.balance) break
     eff.balance = next
   }
+  const f = cashFlow(rows, thisWeek), x = f?.weeks[thisWeek]
+  if (f && x && f.left - v >= 1) eff.cashOut[thisWeek] = { cash: x.out + f.left - v, ch: x.charged }
   saveEff()
 }
 
@@ -1177,19 +1214,22 @@ export interface Lot {
 }
 
 /** 판매 완료 한 묶음 */
-export interface SaleBatch { b: string; week: string; name: string; rows: string[]; price: number; fee: number; at: number }
+export interface SaleBatch { b: string; week: string; name: string; rows: string[]; price: number; fee: number; at: number; gone?: boolean }
+
+/** 보관함에서 직접 쓴 것으로 뺀 구매 건(용도 '회수 없음') */
+export interface UsedLot { key: string; week: string; name: string; rows: string[] }
 
 /** 회수율 셀 주: 새 제도(9.17) 뒤 기록이 있는 주(오래된 것부터) */
 export const holdWeeks = (rows: Row[]) => weeksWithRecords(rows).filter(w => w >= CARRY_START && w <= weekNow()).sort()
 
 /**
  * from~to 주 결산을 더한다. spent: 실제로 쓴 돈, back: 돌려받은 돈(보관 중인 것은 그 주 시세로), keptWon: 그중 보관 중인 것 몫.
- * lots: 보관함(기간과 상관없이 전부), sales: 판매 완료 묶음(최근 것부터)
+ * lots: 보관함(기간과 상관없이 전부), sales: 판매 완료·소멸 묶음(최근 것부터), used: 직접 쓴 것으로 뺀 것(최근 주부터)
  */
 export function holdOf(rows: Row[], fee: number, tier: TierKey | null, from = '', to = '9999') {
   const items = allItems()
   let spent = 0, back = 0, keptWon = 0
-  const lots: Lot[] = []
+  const lots: Lot[] = [], used: UsedLot[] = []
   const sales = new Map<string, SaleBatch>()
   for (const w of holdWeeks(rows)) {
     const L = ledgerOf(rows, w, fee, tier)
@@ -1197,6 +1237,12 @@ export function holdOf(rows: Row[], fee: number, tier: TierKey | null, from = ''
     if (inRange) { spent += L.cost; back += L.back }
     const P = L.snap.prices, keep = (1 - P.fee) * P.um
     for (const l of L.lines) {
+      if (l.use === 'none') {
+        // 보관함에 있다가 회수 없음으로 바뀐 것은 kept 표시가 남아 있다. 되돌리면 다시 보관함으로 온다
+        const by = new Map<string, string[]>()
+        for (const p of l.parts) if (eff.kept[p.key]) by.set(p.item, [...(by.get(p.item) ?? []), p.key])
+        for (const [name, keys] of by) used.push({ key: `${w}|${l.key}|${name}`, week: w, name, rows: keys })
+      }
       if (l.use !== 'sell') continue
       const item = items.find(i => i.id === l.itemId) ?? matchItem(l.parts[0], items)
       const snapP = item ? P.items.find(i => i.id === item.id)?.price ?? 0 : 0
@@ -1205,7 +1251,7 @@ export function holdOf(rows: Row[], fee: number, tier: TierKey | null, from = ''
       for (const p of l.parts) {
         const sv = eff.sold[p.key]
         if (sv) {
-          const x = sales.get(sv.b) ?? { b: sv.b, week: w, name: l.name, rows: [], price: sv.price, fee: sv.fee, at: sv.at }
+          const x = sales.get(sv.b) ?? { b: sv.b, week: w, name: l.name, rows: [], price: sv.price, fee: sv.fee, at: sv.at, gone: sv.gone }
           x.rows.push(p.key); sales.set(sv.b, x)
         } else if (eff.kept[p.key]) by.set(p.date, [...(by.get(p.date) ?? []), p.key])
       }
@@ -1215,7 +1261,7 @@ export function holdOf(rows: Row[], fee: number, tier: TierKey | null, from = ''
       }
     }
   }
-  return { spent, back, keptWon, lots, sales: [...sales.values()].sort((a, b) => b.at - a.at) }
+  return { spent, back, keptWon, lots, sales: [...sales.values()].sort((a, b) => b.at - a.at), used: used.reverse() }
 }
 
 /** 결산에서 판매 완료를 켜고 끈다. 끄면 보관함으로(판 기록이 있으면 지운다), 켜면 그 주 시세로 판 것으로 */
@@ -1234,7 +1280,14 @@ export function sellRows(keys: string[], price: number, fee: number) {
   saveEff()
 }
 
-/** 판매 완료를 되돌린다(다시 보관함으로) */
+/** 못 팔고 없어진 것(기간 만료 등). 산 돈은 그대로 작에 쓴 돈이고 회수만 0원이다 */
+export function loseRows(keys: string[]) {
+  const b = Math.random().toString(36).slice(2, 10), at = Date.now()
+  for (const k of keys) { delete eff.kept[k]; eff.sold[k] = { b, price: 0, um: 0, fee: 0, at, gone: true } }
+  saveEff()
+}
+
+/** 판매 완료·소멸을 되돌린다(다시 보관함으로) */
 export function undoSale(rows: string[]) {
   for (const k of rows) { delete eff.sold[k]; eff.kept[k] = true }
   saveEff()

@@ -22,6 +22,9 @@ const KEY = {
   pcroomAt: 'maplemvp.pcroomAt',
   ui: 'maplemvp.ui',
   plan: 'maplemvp.plan',
+  // 이 기기 것을 지웠다는 표시. 지운 뒤 로그인하기 전에 효율표를 열기만 해도 새 값이 '나중에 고친 것'이 되어
+  // 계정 효율표를 덮었다(2026-12-14). 표시가 있으면 첫 로그인 때 효율표·계획은 계정 것을 받는다
+  cleared: 'maplemvp.cleared',
 }
 
 function load<T>(key: string, fallback: T): T {
@@ -206,8 +209,6 @@ export function keepImportLog(log: Record<string, unknown>): void {
  * 쪽이 있으면 그쪽이 이긴다.
  */
 export function mergeVault(rows: Row[], v: VaultIn): void {
-  if (rows.length) saveRows(rows, false)
-
   const mine = load<Record<string, number>>(KEY.pcroom, {})
   const mineAt = load<Record<string, number>>(KEY.pcroomAt, {})
   const theirsAt = v.pcroomAt ?? {}
@@ -224,17 +225,21 @@ export function mergeVault(rows: Row[], v: VaultIn): void {
   if (v.syncedAt && (!seen || v.syncedAt > seen)) save('maplemvp.syncedAt', v.syncedAt)
 
   // 효율표 입력값: 나중에 고친 쪽을 남긴다. 이 브라우저에 아예 없으면 계정 것을 받는다
+  const cleared = load<boolean>(KEY.cleared, false)
   const mineEff = load<unknown>('maplemvp.eff', null)
-  if (v.eff && (!mineEff || (v.effAt ?? 0) > load<number>('maplemvp.effAt', 0))) {
+  if (v.eff && (cleared || !mineEff || (v.effAt ?? 0) > load<number>('maplemvp.effAt', 0))) {
     save('maplemvp.eff', v.eff)
     save('maplemvp.effAt', v.effAt)
   }
   // 목표 계획도 같은 규칙이다
   const minePlan = load<Record<string, unknown>>(KEY.plan, {})
-  if (v.plan && (!Object.keys(minePlan).length || (v.planAt ?? 0) > load<number>(`${KEY.plan}At`, 0))) {
+  if (v.plan && (cleared || !Object.keys(minePlan).length || (v.planAt ?? 0) > load<number>(`${KEY.plan}At`, 0))) {
     save(KEY.plan, v.plan)
     save(`${KEY.plan}At`, v.planAt)
   }
+  if (cleared) save(KEY.cleared, false)
+  // 맨 나중에: 다른 탭은 구매내역이 바뀐 것을 보고 전부 다시 읽는다. 먼저 저장하면 그 탭이 옛 효율표를 읽고 다시 저장해 덮었다
+  if (rows.length) saveRows(rows, false)
 }
 
 interface VaultIn {
@@ -269,6 +274,7 @@ export function clearRows(): void {
 export function clearAll(): void {
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith('maplemvp.')) localStorage.removeItem(k)
+    save(KEY.cleared, true)
   } catch { /* 저장이 막혀 있으면 지울 것도 없다 */ }
 }
 

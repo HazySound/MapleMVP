@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { app, bmCheckOnOpen, clearWeb } from '../store.svelte'
+  import { app, bmCheckOnOpen } from '../store.svelte'
   import BmGuide from './BmGuide.svelte'
   import { bookmarkletUrl } from '../web/bookmarklet'
   import { openNexon } from '../web/import'
@@ -58,21 +58,6 @@
   $effect(() => {
     if (app.importPoke > 0) goBtn?.scrollIntoView({ block: 'nearest' })
   })
-
-  // 지우고 나면 되돌릴 수 없다. 한 번 더 묻는다
-  let asking = $state(false)
-  let wiping = $state(false)
-
-  async function wipe() {
-    wiping = true
-    try {
-      await clearWeb()
-      asking = false
-      app.showImport = false   // 빈 화면으로 돌려보낸다
-    } finally {
-      wiping = false
-    }
-  }
 
   function go() {
     app.importPoke = 0
@@ -189,14 +174,8 @@
   {#if app.bmGuide}<BmGuide target={bmEl} ondone={bmDone} />{/if}
 
   <div class="danger">
-    {#if asking}
-      <span class="ask">이 브라우저에 저장된 <b>구매내역과 PC방 보정값</b>을 모두 지워요. 되돌릴 수 없어요.</span>
-      <button class="btn del on" onclick={wipe} disabled={wiping}>{wiping ? '지우는 중…' : '지우기'}</button>
-      <button class="btn" onclick={() => (asking = false)} disabled={wiping}>취소</button>
-    {:else}
-      <span class="ask">받아 둔 내역은 이 브라우저에만 있어요.</span>
-      <button class="btn del" onclick={() => (asking = true)}>캐시 삭제</button>
-    {/if}
+    <span class="ask">{#if app.user}로그인 중에는 오른쪽 위 <b>닉네임 → 내 데이터 지우기</b>에서 지울 수 있어요.{:else}받아 둔 내역은 이 브라우저에만 있어요.{/if}</span>
+    <button class="btn del" onclick={() => (app.showReset = 'local')} disabled={!!app.user}>로컬 데이터 삭제</button>
   </div>
 </article>
 
@@ -257,8 +236,6 @@
   .ask b { color: var(--color-tx2); }
   .btn.del { color: var(--color-bad); border-color: color-mix(in oklab, var(--color-bad) 45%, var(--color-line)); }
   .btn.del:hover:not(:disabled) { background: color-mix(in oklab, var(--color-bad) 14%, transparent); }
-  .btn.del.on { background: var(--color-bad); border-color: var(--color-bad); color: var(--color-on-accent); }
-  .btn.del.on:hover:not(:disabled) { filter: brightness(1.08); }
 
   .status { margin: 0; font-size: 12.5px; color: var(--color-tx2); }
   .status.on { color: var(--color-good); }

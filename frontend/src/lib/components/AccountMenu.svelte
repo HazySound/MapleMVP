@@ -9,12 +9,12 @@
    * 보정값을 저장할 때 알아서 오간다. 사람이 누를 일이 없는 것을 단추로 내놓으면
    * 안 누르면 안 되는 줄 알게 된다. 대신 마지막으로 저장된 때를 적어 둔다.
    */
-  import { app, clearWeb, leaveAccount, setNick, signOut, wipeAccount } from '../store.svelte'
+  import { app, leaveAccount, setNick, signOut } from '../store.svelte'
   import { MAX } from '../web/nick'
   import { tip } from '../tip'
 
   /** 지금 펼쳐진 것. 한 번에 하나만 연다 */
-  type Panel = '' | 'name' | 'wipe' | 'out' | 'leave'
+  type Panel = '' | 'name' | 'out' | 'leave'
 
   let open = $state(false)
   let panel = $state<Panel>('')
@@ -22,8 +22,9 @@
   let draft = $state('')
   let why = $state('')
   let alsoHere = $state(false)
-  /** 탈퇴하고 나면 메뉴가 사라져서, 끝났다는 말을 할 자리가 없다. 여기에 남긴다 */
-  let left = $state('')
+  /** 탈퇴하고 나면 메뉴가 사라져서, 끝났다는 말을 할 자리가 없다. 여기에 남긴다. 탈퇴하면 화면을 새로 띄우므로 그 너머로 넘긴다 */
+  const LEFT = 'maplemvp.left'
+  let left = $state((() => { try { const v = sessionStorage.getItem(LEFT) ?? ''; sessionStorage.removeItem(LEFT); return v } catch { return '' } })())
 
   const shown = $derived(app.user?.nick || '이름 없음')
 
@@ -66,12 +67,6 @@
     if (!why) panel = ''
   }
 
-  const forget = () => run('wipe', async () => {
-    await wipeAccount()
-    await clearWeb()
-    shut()
-  })
-
   const out = () => run('out', async () => {
     await signOut(alsoHere)
     shut()
@@ -84,6 +79,7 @@
       : r.unlinked
         ? '탈퇴했어요. 저장돼 있던 내역과 닉네임, 문의 글을 모두 지웠어요.'
         : '탈퇴했어요. 저장돼 있던 내역과 닉네임, 문의 글을 모두 지웠어요.\n카카오 쪽 연결은 카카오계정 관리에서 직접 끊어 주세요.'
+    try { sessionStorage.setItem(LEFT, left) } catch { /* 못 남기면 그만 */ }
     shut()
   })
 </script>
@@ -139,13 +135,7 @@
 
         <div class="line"></div>
 
-        {#if panel === 'wipe'}
-          <p class="ask">계정과 이 기기에 저장된 <b>구매내역과 PC방 보정값</b>을 모두 지워요. 되돌릴 수 없어요.</p>
-          <div class="row">
-            <button class="del" disabled={!!busy} onclick={forget}>{busy === 'wipe' ? '지우는 중…' : '지우기'}</button>
-            <button disabled={!!busy} onclick={() => (panel = '')}>취소</button>
-          </div>
-        {:else if panel === 'out'}
+        {#if panel === 'out'}
           <p class="ask">로그아웃할까요?</p>
           <label class="check">
             <input type="checkbox" bind:checked={alsoHere} />
@@ -166,7 +156,7 @@
             <button disabled={!!busy} onclick={() => (panel = '')}>취소</button>
           </div>
         {:else}
-          <button role="menuitem" class="warn" onclick={() => show('wipe')}>
+          <button role="menuitem" class="warn" onclick={() => { shut(); app.showReset = 'all' }}>
             내 데이터 지우기
             <em>계정과 이 기기에서 모두 지워요</em>
           </button>

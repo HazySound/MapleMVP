@@ -1,0 +1,72 @@
+// saveEff가 window 타이머를 쓴다. 저장은 안 일어나게 막아 둔다
+;(globalThis as any).window = { setTimeout: () => 0 }
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cashFlow, eff, holdOf, ledgerOf, loseRows, removeCharge, setCashNow, setKept, setUse, setWeekCharge, undoSale, type Charge } from './eff.svelte'
+
+const W = '2026-12-10'
+const ch = (id: string, key: string, cash: number, month: string): Charge => ({ id, key, name: key, off: 7, cash, month })
+const left = (rows: any[] = []) => cashFlow(rows, W)!.left
+
+vi.useFakeTimers({ now: new Date('2026-12-11T03:00:00Z') })
+afterAll(() => { vi.useRealTimers() })
+
+describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 문의)', () => {
+  beforeEach(() => {
+    Object.assign(eff, { balance: 0, cashOut: {}, outside: {}, charges: {
+      '2026-10-29': [ch('a', 'culture', 200_000, '2026-10'), ch('b', 'book', 200_000, '2026-10')],
+      '2026-11-12': [ch('c', 'culture', 200_000, '2026-11'), ch('d', 'book', 200_000, '2026-11')],
+    } })
+  })
+
+  it('구매내역 없이 충전 기록만 80만이어도 0·다른 값으로 고쳐지고 다시 올라간다', () => {
+    expect(left()).toBe(800_000)
+    for (const v of [0, 50_000, 0, 800_000, 900_000, 30_000]) { setCashNow([], W, v); expect(left()).toBe(v) }
+  })
+
+  it('고친 뒤에 한 충전은 그대로 더해진다', () => {
+    setCashNow([], W, 0)
+    setWeekCharge('culture', 200_000)
+    expect(left()).toBe(200_000)
+  })
+
+  it('나중에 구매내역을 불러와도 두 번 빠지지 않는다', () => {
+    setCashNow([], W, 0)
+    const rows = [{ date: '2026-10-30', item: 'x', price: 400_000 }, { date: '2026-11-13', item: 'x', price: 400_000 }]
+    setWeekCharge('culture', 200_000)
+    expect(left(rows)).toBe(200_000)
+    expect(cashFlow(rows, W)!.weeks[W].out).toBe(0)
+  })
+
+  it('겹쳐 적은 충전을 지워도 적은 잔액은 그대로다', () => {
+    setCashNow([], W, 300_000)
+    removeCharge('2026-10-29', 'a'); removeCharge('2026-10-29', 'b')
+    expect(left()).toBe(300_000)
+    expect(eff.cashOut[W].cash).toBe(100_000)
+  })
+})
+
+describe('보관함에서 일부만 사용·소멸 (2026-12-14 사용자)', () => {
+  const rows = Array.from({ length: 4 }, (_, i) => ({ id: `r${i}`, date: '2026-12-10', item: '플래티넘 카르마의 가위', price: 5_900 }))
+  const P = { items: [{ id: 'karma', name: '플래티넘 카르마의 가위', set: 1, cash: 5_900, price: 3 }], um: 1000, mk: 0, giftRate: 0, fee: 0, creditPer: 0 }
+  it('사용은 쓴 돈에서도 빠지고, 소멸은 쓴 돈은 남고 회수만 0원. 되돌리면 처음 값', () => {
+    const keys = rows.map(r => r.id)
+    Object.assign(eff, { balance: 0, cashOut: {}, charges: {}, tags: Object.fromEntries(keys.map(k => [k, 'sell'])), kept: {}, sold: {}, creditBuys: {}, creditFrom: W })
+    eff.snaps = { [W]: { at: 0, prices: structuredClone(P), fund: { cards: [], methods: [], barcodeOn: false, barcodeWant: null, plainOn: true, nexonLast: false } } } as any
+    setKept(keys, true)
+    const base = ledgerOf(rows, W, 0, null)
+    const per = base.back / 4
+    expect(per).toBeGreaterThan(0)
+    loseRows(['r0'])
+    let L = ledgerOf(rows, W, 0, null), H = holdOf(rows, 0, null)
+    expect([L.cost, L.back, L.sales]).toEqual([base.cost, per * 3, base.sales - 1])
+    expect(H.lots[0].rows).toEqual(['r1', 'r2', 'r3'])
+    expect(H.sales[0].gone).toBe(true)
+    setUse(['r1'], 'none')
+    L = ledgerOf(rows, W, 0, null); H = holdOf(rows, 0, null)
+    expect([Math.round(L.cost), L.back]).toEqual([Math.round(base.cost * 3 / 4), per * 2])
+    expect(H.used[0].rows).toEqual(['r1'])
+    undoSale(['r0']); setUse(['r1'], 'sell')
+    L = ledgerOf(rows, W, 0, null); H = holdOf(rows, 0, null)
+    expect([L.cost, L.back, H.lots[0].rows.length, H.used.length]).toEqual([base.cost, base.back, 4, 0])
+  })
+})

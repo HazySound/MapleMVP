@@ -5,7 +5,7 @@
    * 엄 시세·수수료는 효율표 값을 그대로 쓴다(여기서는 못 고친다). 회수율은 고른 기간의 결산 합계
    */
   import { app, getBase } from '../store.svelte'
-  import { eff, feeNow, holdOf, holdWeeks, sellRows, setHoldBase, setUse, umNet, undoSale, type Lot } from '../eff.svelte'
+  import { eff, feeNow, holdOf, holdWeeks, loseRows, sellRows, setHoldBase, setUse, umNet, undoSale, type Lot } from '../eff.svelte'
   import { todayKst } from '../core/mvp'
   import NumBox from './NumBox.svelte'
   import { addDays, md, mdy, won, spotlight } from '../format'
@@ -52,6 +52,8 @@
 
   const held = $derived([...H.lots].sort((a, b) => (left(a) ?? 1e9) - (left(b) ?? 1e9) || a.date.localeCompare(b.date)))
   const heldN = $derived(held.reduce((a, l) => a + l.rows.length, 0))
+  const sales = $derived(H.sales.filter(s => !s.gone))
+  const gone = $derived(H.sales.filter(s => s.gone))
   /** 판매 완료로 더한 회수용 메소(수수료 뺀 것) */
   const added = $derived(H.sales.reduce((a, s) => a + s.rows.length * s.price * (1 - s.fee), 0))
   const meso = $derived(eff.holdBase + added)
@@ -64,21 +66,23 @@
 
   /** 판매 완료 칸: 연 줄, 판 개수, 1개 가격 */
   let open = $state<string | null>(null)
+  /** 연 칸이 하는 일: 판매 · 직접 사용(회수 없음) · 소멸(산 돈은 세고 회수 0원) */
+  let act = $state<'sell' | 'use' | 'gone'>('sell')
   let n = $state(0)
   let price = $state(0)
-  function start(l: Lot) {
-    if (open === l.key) { open = null; return }
+  function start(l: Lot, a: 'sell' | 'use' | 'gone') {
+    if (open === l.key && (act === 'sell') === (a === 'sell')) { open = null; return }
+    act = a
     open = l.key; n = l.rows.length; price = l.price
   }
   function done(l: Lot) {
     const k = Math.min(l.rows.length, Math.floor(n))
-    if (k <= 0 || price <= 0) return
-    sellRows(l.rows.slice(0, k), price, fee)
+    if (k <= 0 || (act === 'sell' && price <= 0)) return
+    const keys = l.rows.slice(0, k)
+    if (act === 'sell') sellRows(keys, price, fee)
+    else if (act === 'use') setUse(keys, 'none')
+    else loseRows(keys)
     open = null
-  }
-  function useIt(l: Lot) {
-    setUse(l.rows, 'none')
-    if (open === l.key) open = null
   }
   const wk = (w: string) => `${mdy(w, d.thisWeek)} – ${md(addDays(w, 6))}`
 </script>
@@ -114,15 +118,25 @@
         {@const dl = left(l)}
         <div class="row">
           <span class="nm"><b>{l.name}</b>{#if dl == null}<span class="chip">무기한</span>{:else}<span class="chip" class:d={dl <= 3}>{dl <= 0 ? '기간 끝' : `D-${dl}`}</span>{/if}
-            <span class="sub">{md(l.date)}에 삼 · <button class="lk" onclick={() => useIt(l)}>사용 아이템으로 빼기 (회수 없음으로)</button></span></span>
+            <span class="sub">{md(l.date)}에 삼 · <button class="lk" onclick={() => start(l, dl != null && dl <= 0 ? 'gone' : 'use')}>직접 썼거나 없어진 것 빼기</button></span></span>
           <span class="r mono">{l.rows.length}</span>
           <span class="r mono pc">{#if l.price}{eok(l.price)}{#if l.est}<span class="chip warn" title="그 주 시세가 없어 지금 가격표 값">가격표</span>{/if}{:else}<span class="chip warn">시세 없음</span>{/if}</span>
-          <span class="r"><button class="btn primary sm" onclick={() => start(l)} aria-expanded={open === l.key}>판매 완료</button></span>
+          <span class="r"><button class="btn primary sm" onclick={() => start(l, 'sell')} aria-expanded={open === l.key && act === 'sell'}>판매 완료</button></span>
           {#if open === l.key}
             <form class="sell" onsubmit={e => { e.preventDefault(); done(l) }}>
-              <label><span>판 개수 (/ {l.rows.length})</span><NumBox id="sell-n" label="판 개수" size="sm" unit="개" value={n} set={v => (n = v)} /></label>
+              {#if act !== 'sell'}
+                <span class="seg why" role="group" aria-label="빼는 이유">
+                  <button type="button" aria-pressed={act === 'use'} onclick={() => (act = 'use')}>직접 사용</button>
+                  <button type="button" aria-pressed={act === 'gone'} onclick={() => (act = 'gone')}>기간 만료·소멸</button>
+                </span>
+              {/if}
+              <label><span>{act === 'sell' ? '판' : '뺄'} 개수 (/ {l.rows.length})</span><NumBox id="sell-n" label="{act === 'sell' ? '판' : '뺄'} 개수" size="sm" unit="개" value={n} set={v => (n = v)} /></label>
+              {#if act === 'sell'}
               <label><span>1개 판 가격</span><NumBox id="sell-p" label="1개 판 가격(억)" size="sm" decimal unit="억" value={price} set={v => (price = v)} /></label>
               <span class="got">{Math.min(l.rows.length, Math.floor(n))}개 × {eok(price)} − 수수료 {Math.round(fee * 1000) / 10}% = <b>+{eok(Math.min(l.rows.length, Math.floor(n)) * price * (1 - fee))}</b></span>
+              {:else}
+              <span class="got">{act === 'use' ? '쓰려고 산 것으로 보고 회수율 계산에서 빼요(회수 없음).' : '산 돈은 그대로 세고 회수는 0원이라 회수율이 내려가요.'}</span>
+              {/if}
               <span class="acts"><button class="btn primary sm" type="submit">완료</button><button class="btn sm" type="button" onclick={() => (open = null)}>취소</button></span>
             </form>
           {/if}
@@ -137,7 +151,7 @@
     <h3 class="card-title">판매 완료<span class="sub">판 값은 그 주 결산에도 들어가요</span></h3>
     <div class="list">
       <div class="row hd"><span>아이템</span><span class="r">개수</span><span class="r pc">판 가격(1개)</span><span class="r">받은 메소</span></div>
-      {#each H.sales as s (s.b)}
+      {#each sales as s (s.b)}
         <div class="row">
           <span class="nm"><b>{s.name}</b><span class="sub">{md(s.week)} 주에 삼 · {md(new Date(s.at + 9 * 36e5).toISOString())} 판매 · <button class="lk" onclick={() => undoSale(s.rows)}>되돌리기</button></span></span>
           <span class="r mono">{s.rows.length}</span><span class="r mono pc">{eok(s.price)}</span>
@@ -148,6 +162,27 @@
       {/each}
     </div>
   </section>
+
+  {#if H.used.length || gone.length}
+    <section class="card" use:spotlight>
+      <h3 class="card-title">사용·소멸<span class="sub">사용은 회수율에서 빼고, 소멸은 회수 0원으로 세요</span></h3>
+      <div class="list">
+        <div class="row hd"><span>아이템</span><span class="r">개수</span><span class="r pc"></span><span class="r">구분</span></div>
+        {#each H.used as u (u.key)}
+          <div class="row">
+            <span class="nm"><b>{u.name}</b><span class="sub">{md(u.week)} 주에 삼 · <button class="lk" onclick={() => setUse(u.rows, 'sell')}>되돌리기</button></span></span>
+            <span class="r mono">{u.rows.length}</span><span class="pc"></span><span class="r">직접 사용</span>
+          </div>
+        {/each}
+        {#each gone as s (s.b)}
+          <div class="row">
+            <span class="nm"><b>{s.name}</b><span class="sub">{md(s.week)} 주에 삼 · <button class="lk" onclick={() => undoSale(s.rows)}>되돌리기</button></span></span>
+            <span class="r mono">{s.rows.length}</span><span class="pc"></span><span class="r">소멸</span>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
 
   <section class="card sum" use:spotlight>
     <h3 class="card-title">회수율
@@ -235,6 +270,8 @@
 
   .sell { grid-column: 1 / -1; background: var(--color-bg2); border: 1px solid var(--color-lav); border-radius: 12px; padding: 12px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; }
   .sell label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-tx3); width: 120px; }
+  .sell .why { margin-left: 0; flex: 0 0 auto; }
+  .why button { padding: 5px 10px; }
   .got { font-size: 13px; color: var(--color-tx2); flex: 1; min-width: 180px; }
   .got b { color: var(--color-mint); }
   .acts { display: flex; gap: 6px; }

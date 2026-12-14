@@ -104,8 +104,8 @@ export interface Settled {
    * 메소마켓 줄: max는 그 메포로 살 수 있는 최대 메소(억), want는 사용자가 적은 산 메소(없으면 max),
    * spare는 메소마켓에 안 쓴 메포(작 몫에서 빼고 회수 없음으로 센다)
    */
-  /** sold: 보관함에서 판매 완료로 적은 개수(그만큼은 실제 판 값으로 센다) */
-  lines: (LedgerLine & { back: number; noPrice: boolean; meso: number; max?: number; want?: number; spare?: number; sold?: number })[]
+  /** sold: 보관함에서 판매 완료로 적은 개수(그만큼은 실제 판 값으로 센다). 그중 gone은 못 팔고 없어진 것(0원) */
+  lines: (LedgerLine & { back: number; noPrice: boolean; meso: number; max?: number; want?: number; spare?: number; sold?: number; gone?: number })[]
   /** 용도별 캐시 */
   sell: number
   gift: number
@@ -129,8 +129,8 @@ export interface Settled {
 /**
  * fundCost: 그 주 결제 전부(회수 없음 포함)를 충전하는 데 든 현금. 작 몫은 금액 비율로 나눠 센다(효율표와 같다)
  */
-/** 판매 완료 기록 합계(줄 key → 개수, 수수료 뺀 메소(억), 그 메소의 원) */
-export type SoldSum = Record<string, { n: number; meso: number; won: number }>
+/** 판매 완료 기록 합계(줄 key → 개수, 수수료 뺀 메소(억), 그 메소의 원). gone: 그중 기간이 끝나 없어진 개수 */
+export type SoldSum = Record<string, { n: number; meso: number; won: number; gone?: number }>
 
 /**
  * sold: 보관함에서 판매 완료로 적은 것. 그만큼은 실제로 판 가격·그때 엄 시세로, 나머지는 그 주 시세로 센다(2026-11-12 사용자)
@@ -150,7 +150,7 @@ export function settle(lines: LedgerLine[], p: Prices, funding: Pick<Funding, 'c
     const price = p.items.find(x => x.id === l.itemId)?.price ?? 0
     const s = sold[l.key], k = s ? Math.min(s.n, l.n) : 0, r = k ? k / s!.n : 0
     const rest = l.n - k
-    return { ...l, back: (s ? s.won * r : 0) + rest * price * keep, noPrice: rest > 0 && !price, meso: (s ? s.meso * r : 0) + rest * price * (1 - p.fee), ...(k ? { sold: k } : {}) }
+    return { ...l, back: (s ? s.won * r : 0) + rest * price * keep, noPrice: rest > 0 && !price, meso: (s ? s.meso * r : 0) + rest * price * (1 - p.fee), ...(k ? { sold: k } : {}), ...(s?.gone ? { gone: s.gone } : {}) }
   })
   const sum = (u: Use) => out.filter(l => l.use === u).reduce((a, l) => a + l.cash, 0)
   const spare = out.reduce((a, l) => a + (l.spare ?? 0), 0)
@@ -163,7 +163,7 @@ export function settle(lines: LedgerLine[], p: Prices, funding: Pick<Funding, 'c
   const creditWon = creditSale ?? credits * p.creditPer
   const cost = all ? (funding?.cost ?? all) * pay / all : 0
   const back = out.reduce((a, l) => a + l.back, 0) + creditWon
-  const sales = out.filter(l => l.use === 'sell').reduce((a, l) => a + l.n, 0) + (gift ? 1 : 0) + (mk ? 1 : 0)
+  const sales = out.filter(l => l.use === 'sell').reduce((a, l) => a + l.n - (l.gone ?? 0), 0) + (gift ? 1 : 0) + (mk ? 1 : 0)
   const mesoOf = (u: Use) => out.filter(l => l.use === u).reduce((a, l) => a + l.meso, 0)
   const mesoSell = mesoOf('sell'), mesoMk = mesoOf('mk')
   const giftWon = out.filter(l => l.use === 'gift').reduce((a, l) => a + l.back, 0)

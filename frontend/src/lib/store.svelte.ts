@@ -25,6 +25,7 @@ export const app = $state({
   showHistory: false,
   showPcRoom: false,
   showImport: false,
+  showReset: '' as '' | 'local' | 'all',   // 데이터 지우기 확인 창 (웹). local: 이 기기만, all: 계정까지
   showSignIn: false,   // 로그인 안내 창 (웹)
   signInForQna: false,   // 게시판에서 로그인 안내를 연 경우 (안내 문구가 다르다)
   user: null as { id: string; nick: string; tag: number; admin?: boolean } | null,   // 카카오로 로그인한 사람 (웹)
@@ -328,6 +329,8 @@ export async function setNick(nick: string): Promise<string> {
  * 흔한 일이고, 그때마다 다시 받게 하면 느리다. 남의 PC였으면 같이 지운다.
  */
 export async function signOut(alsoHere = false): Promise<void> {
+  // 지우고 나가면 아직 안 올라간 것이 사라진다. 먼저 올린다
+  if (alsoHere) await pushUp()
   const acc = await import('./web/account')
   await acc.logout()
   app.user = null
@@ -337,12 +340,19 @@ export async function signOut(alsoHere = false): Promise<void> {
   if (alsoHere) await clearWeb()
 }
 
-/** 계정에 저장된 것만 지운다. 이 브라우저 것은 그대로 둔다 */
-export async function wipeAccount(): Promise<void> {
-  const acc = await import('./web/account')
-  await acc.wipe()
-  app.savedAt = 0
-  stamp(0)
+/**
+ * 전부 지우고 처음 상태로. 로그인해 있으면 계정 것도 지운다(안 지우면 다음에 열 때 계정에서 그대로 돌아온다).
+ * 계정 것을 못 지웠으면 아무것도 지우지 않고 false. 성공하면 화면을 새로 띄운다(clearWeb)
+ */
+export async function wipeAll(): Promise<boolean> {
+  if (app.user) {
+    // 올리던 것이 지운 뒤에 도착하면 되살아난다. 끝나기를 기다리고, 지우는 동안 새로 올리지 못하게 막는다
+    while (app.syncingUp) await new Promise(r => setTimeout(r, 100))
+    app.syncingUp = true
+    if (!await (await import('./web/account')).wipe()) { app.syncingUp = false; return false }
+  }
+  await clearWeb()
+  return true
 }
 
 /**
@@ -362,6 +372,9 @@ export async function leaveAccount(): Promise<{ ok: boolean; unlinked: boolean }
   return r
 }
 
+/** 이 브라우저의 다른 탭에 '지웠다'를 알리는 길 */
+const wiped = typeof window !== 'undefined' && 'BroadcastChannel' in window ? new BroadcastChannel('maplemvp.wiped') : null
+
 /**
  * 북마클릿이 보내오는 것을 앱이 뜰 때부터 듣는다.
  *
@@ -369,6 +382,7 @@ export async function leaveAccount(): Promise<{ ok: boolean; unlinked: boolean }
  * 받는 동안에는 모달을 열어 진행률을 보여 주고, 다 받으면 스스로 닫는다.
  */
 async function listenWeb() {
+  if (wiped) wiped.onmessage = () => { void clearWeb(false) }
   const { claimTab, listen } = await import('./web/import')
   claimTab()   // 북마클릿이 이 탭을 이름으로 찾아온다
   // 이 화면에서 북마클릿을 누르면 여기를 부른다. 주소를 건드리지 않는다.
@@ -438,17 +452,27 @@ async function listenWeb() {
       app.showImport = true
       seenBookmark(connVer)
     },
-    onOther: () => { void reloadWeb() },
+    // 다른 탭이 계정 것을 받았을 수 있다. 효율표·계획도 같이 다시 읽는다. 안 읽으면 이 탭에 남은 옛 효율표가 다시 저장돼 덮는다
+    onOther: async () => {
+      ;(await import('./eff.svelte')).reloadEff()
+      await (await import('./plan.svelte')).reloadPlan()
+      await reloadWeb()
+    },
   })
 }
 
-/** 이 브라우저에 저장해 둔 구매내역·보정값을 모두 지운다 (웹 전용) */
-export async function clearWeb() {
+/**
+ * 이 브라우저에 저장해 둔 것을 모두 지우고 화면을 새로 띄운다 (웹 전용).
+ * 저장소만 비우면 열려 있는 화면에 남은 효율표·목표 계획이 다음에 고칠 때 통째로 다시 저장됐다(2026-12-11 문의: 초기화했는데
+ * 충전 기록이 남음). 새로 띄우기 전에 밀린 저장이 끼어들 수 있어 떠날 때 한 번 더 비운다
+ * 다른 탭도 화면에 옛 값을 들고 있으니 같이 비우고 새로 띄우게 한다
+ */
+export async function clearWeb(tell = true) {
   const { clearAll } = await import('./web/api')
   clearAll()
-  app.importError = ''
-  app.targetPicked = false
-  await reloadWeb()
+  if (tell) wiped?.postMessage('')
+  addEventListener('pagehide', clearAll)
+  location.reload()
 }
 
 export async function pcroomClear() {

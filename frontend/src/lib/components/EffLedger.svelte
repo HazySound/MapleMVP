@@ -110,7 +110,7 @@
       </div>
     {/if}
     {#if L.flow}
-      <em class="note">이 주 시작 잔액 {won(L.flow.start)}캐시 + 충전 {won(L.flow.charged)}캐시 − 구매 {won(L.flow.used)}캐시 = 다음 주로 {won(L.flow.left)}캐시(충전한 값 그대로 넘어가요)
+      <em class="note">이 주 시작 잔액 {won(L.flow.start)}캐시 + 충전 {won(L.flow.charged)}캐시 − 구매 {won(L.flow.used)}캐시{L.flow.out ? ` − 구매내역에 없는 사용 ${won(L.flow.out)}캐시` : ''} = 다음 주로 {won(L.flow.left)}캐시(충전한 값 그대로 넘어가요)
         {#if L.flow.short}<b class="warn">기록한 충전보다 {won(L.flow.short)}캐시 더 썼어요. 빠진 충전이 있으면 넣어 주세요.</b>{/if}</em>
     {/if}
 {/snippet}
@@ -159,7 +159,8 @@
                 <button class="sold" class:off={kc > 0} aria-pressed={kc === 0} onclick={() => setKept(free, kc === 0)}
                   use:tip={kc === 0 ? '그 주에 판 것으로 셉니다. 아직 들고 있으면 눌러서 보관함으로' : '보관함에 있어요(회수는 그 주 시세로 셉니다). 이미 팔았으면 눌러서 판매 완료로'}>{kc === 0 ? '판매 완료' : kc === free.length && !l.sold ? '보관 중' : `보관 중 ${kc}`}</button>
               {/if}
-              {#if l.sold}<small class="pc" use:tip={'보관함에서 판매 완료한 개수예요. 그만큼은 판 가격과 그때 엄 시세로 셉니다. 되돌리기는 보관함에서'}>판 값 {l.sold}개</small>{/if}
+              {#if (l.sold ?? 0) > (l.gone ?? 0)}<small class="pc" use:tip={'보관함에서 판매 완료한 개수예요. 그만큼은 판 가격과 그때 엄 시세로 셉니다. 되돌리기는 보관함에서'}>판 값 {(l.sold ?? 0) - (l.gone ?? 0)}개</small>{/if}
+              {#if l.gone}<small class="pc" use:tip={'못 팔고 없어진 개수예요. 산 돈은 그대로 세고 회수는 0원이에요. 되돌리기는 보관함에서'}>소멸 {l.gone}개</small>{/if}
             {/if}
           </span>
           <span class="sv">

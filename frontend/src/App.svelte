@@ -11,6 +11,7 @@
   import HistoryModal from './lib/components/HistoryModal.svelte'
   import ImportModal from './lib/components/ImportModal.svelte'
   import Footer from './lib/components/Footer.svelte'
+  import ResetModal from './lib/components/ResetModal.svelte'
   import LoginModal from './lib/components/LoginModal.svelte'
   import NameModal from './lib/components/NameModal.svelte'
   import PcRoomModal from './lib/components/PcRoomModal.svelte'
@@ -105,6 +106,7 @@
        뺄 결제가 있어야 인게임 금액에서 PC방 몫을 가려낼 수 있다 -->
   {#if app.data?.syncedAt && app.showPcRoom && !(app.web && TOUCH)}<PcRoomModal />{/if}
   {#if app.data && app.web && app.showImport}<ImportModal />{/if}
+  {#if app.web && app.showReset}<ResetModal />{/if}
   <!-- 모달은 화면 전체를 덮어야 한다. 타이틀바 안에 두면 거기에 갇힌다 -->
   {#if app.web && app.showSignIn}<LoginModal forQna={app.signInForQna} onClose={() => { app.showSignIn = false; app.signInForQna = false }} />{/if}
   <!-- 이름이 비어 있다는 것은 이 계정으로 처음 왔다는 뜻이다 -->
