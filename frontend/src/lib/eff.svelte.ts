@@ -1035,11 +1035,12 @@ export function setCashNow(rows: Row[], thisWeek: string, v: number) {
     if (keep > 0) eff.cashOut[w].cash = keep
     else delete eff.cashOut[w]
   }
-  // 기록보다 더 쓴 주가 있으면 시작값을 올린 만큼 다 남지 않아서 몇 번 맞춘다
+  // 기록보다 더 쓴 주가 있으면 올린 시작값이 그 모자란 몫부터 메우니 그만큼 더 올린다(2026-12-21 다른 게임 잔액으로 산 주)
   for (let i = 0; i < 5; i++) {
-    const left = cashFlow(rows, thisWeek)?.left ?? eff.balance
+    const f = cashFlow(rows, thisWeek), left = f?.left ?? eff.balance
     if (Math.abs(Math.round(v) - left) < 1) break
-    const next = Math.max(0, eff.balance + Math.round(v) - left)
+    const short = f && left < v ? Object.values(f.weeks).reduce((a, w) => a + w.short, 0) : 0
+    const next = Math.max(0, eff.balance + Math.round(v) - left + short)
     if (next === eff.balance) break
     eff.balance = next
   }

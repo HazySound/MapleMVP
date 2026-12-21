@@ -23,6 +23,12 @@ describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 
     for (const v of [0, 50_000, 0, 800_000, 900_000, 30_000]) { setCashNow([], W, v); expect(left()).toBe(v) }
   })
 
+  it('기록보다 더 쓴 주가 있어도 적은 작은 잔액 그대로 고쳐진다 (2026-12-21 다른 게임 잔액으로 산 주)', () => {
+    const rows = [{ date: '2026-12-11', item: 'x', price: 801_212 }]
+    expect(cashFlow(rows, W)!.weeks[W].short).toBe(1_212)
+    for (const v of [100, 1, 300, 5_000, 0]) { setCashNow(rows, W, v); expect(left(rows)).toBe(v); expect(cashFlow(rows, W)!.weeks[W].short).toBe(0) }
+  })
+
   it('고친 뒤에 한 충전은 그대로 더해진다', () => {
     setCashNow([], W, 0)
     setWeekCharge('culture', 200_000)
