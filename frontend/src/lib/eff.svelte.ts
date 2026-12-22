@@ -817,9 +817,11 @@ export function ledgerOf(rows: Row[], week: string, fee: number, tier: TierKey |
   const shop = rowsOf(rows, week).filter(isShop).reduce((a, r) => a + r.price, 0)
   const funding = fundOf(all, none, s, week, tier)
   const cost = f ? { cost: f.usedWon + shop } : funding
-  // 충전 방식과 거기 든 현금. 기록이 있으면 그 주에 한 충전, 없으면 계산값(estimated)
+  // 충전 방식과 거기 든 현금. 기록이 있으면 그 주에 한 충전, 없으면 계산값(estimated).
+  // 충전 기록을 시작한 뒤의 주는 기록이 없으면 충전을 안 한 것이다(가진 캐시로 샀다). 계산값을 만들어 넣지 않는다(2026-12-22 사용자)
   const recs = eff.charges[week] ?? []
-  const charges = recs.length
+  const estimated = !recs.length && !f
+  const charges = !estimated
     ? recs.map(c => ({ name: c.name, off: c.off, cash: c.cash, won: c.cash * (1 - c.off / 100) }))
     : (funding?.parts ?? []).filter(q => !q.held && q.cash > 0).map(q => ({ name: q.name, off: Math.round((1 - q.won / q.cash) * 1000) / 10, cash: q.cash, won: q.won }))
   const chargeWon = charges.reduce((a, c) => a + c.won, 0) + shop
@@ -835,7 +837,7 @@ export function ledgerOf(rows: Row[], week: string, fee: number, tier: TierKey |
   const alt = own ? settle(lines, nowP, cost, mk, undefined, soldOf(lines, true)).lines : st.lines
   const vsNow = st.lines.map((l, i) => ({ name: l.name, use: l.use, then: l.back, now: alt[i].back }))
     .filter(x => x.use !== 'none' && Math.abs(x.then - x.now) >= 1)
-  return { ...st, vsNow, vsNowSum: vsNow.reduce((a, x) => a + x.then - x.now, 0), credit: cw, creditBuys: buys, creditTracked: tracked, funding, flow: f ?? null, snap: s, own: !!own, all, charges, chargeWon, estimated: !recs.length, shop }
+  return { ...st, vsNow, vsNowSum: vsNow.reduce((a, x) => a + x.then - x.now, 0), credit: cw, creditBuys: buys, creditTracked: tracked, funding, flow: f ?? null, snap: s, own: !!own, all, charges, chargeWon, estimated, shop }
 }
 
 /** 줄마다 보관함에서 판매 완료한 구매 건을 더한다. goneOnly: 없어진 것만(시세 비교에서 시세 차이로 잡히지 않게) */

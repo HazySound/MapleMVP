@@ -82,6 +82,7 @@
     {#each L.charges as c, i (i)}
       <div class="fl sub"><span>{c.name}{c.off && c.off < 100 ? ` · ${c.off}% 할인` : ''}</span><b class="mono">{won(c.cash)}캐시 → {won(c.won)}원</b></div>
     {/each}
+    {#if !L.charges.length && L.flow}<div class="fl sub"><span>이 주에 적은 충전이 없어요. 가진 캐시로 샀어요</span><b class="mono">0원</b></div>{/if}
     {#each over as o (o.key + o.month)}
       <b class="warn">{o.name} {Number(o.month.slice(5))}월 충전 기록이 합쳐서 {won(o.cash)}캐시로 한 달 한도 {won(MONTHLY)}을 넘어요({o.weeks.map(w => `${md(w)} 주`).join(' · ')}). 같은 충전을 두 주에 겹쳐 적었는지 확인해 주세요.</b>
     {/each}
