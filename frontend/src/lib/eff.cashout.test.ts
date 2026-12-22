@@ -23,10 +23,26 @@ describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 
     for (const v of [0, 50_000, 0, 800_000, 900_000, 30_000]) { setCashNow([], W, v); expect(left()).toBe(v) }
   })
 
-  it('기록보다 더 쓴 주가 있어도 적은 작은 잔액 그대로 고쳐진다 (2026-12-21 다른 게임 잔액으로 산 주)', () => {
+  it('기록보다 더 쓴 몫은 0원, 잔액을 고쳐도 지난 주 시작 잔액은 그대로 (2026-12-22 다른 게임 잔액으로 산 주)', () => {
     const rows = [{ date: '2026-12-11', item: 'x', price: 801_212 }]
-    expect(cashFlow(rows, W)!.weeks[W].short).toBe(1_212)
-    for (const v of [100, 1, 300, 5_000, 0]) { setCashNow(rows, W, v); expect(left(rows)).toBe(v); expect(cashFlow(rows, W)!.weeks[W].short).toBe(0) }
+    const before = cashFlow(rows, W)!
+    expect(before.weeks[W].short).toBe(1_212)
+    const won = Object.values(before.weeks).reduce((a, w) => a + w.usedWon, 0)
+    expect(won).toBeCloseTo(800_000 * 0.93)
+    for (const v of [100, 1, 300, 5_000, 0]) {
+      setCashNow(rows, W, v)
+      const f = cashFlow(rows, W)!
+      expect(f.left).toBe(v)
+      expect(eff.balance).toBe(0)
+      expect(f.leftWon).toBe(0)
+      expect(Object.values(f.weeks).reduce((a, w) => a + w.usedWon, 0)).toBeCloseTo(won)
+    }
+  })
+
+  it('처음 잔액은 0원으로 센다 (2026-12-22)', () => {
+    eff.balance = 50_000
+    const f = cashFlow([{ date: '2026-10-30', item: 'x', price: 50_000 }], W)!
+    expect(f.weeks['2026-10-29'].usedWon).toBe(0)
   })
 
   it('고친 뒤에 한 충전은 그대로 더해진다', () => {

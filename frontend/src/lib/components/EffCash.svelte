@@ -65,6 +65,7 @@
   const nexonLeft = $derived(leftNowCalc().nexon ?? 0)
   /** 구매내역에 없이 쓴 캐시: 잔액을 기록보다 적게 적은 만큼(2026-12-11 문의) */
   const cashOut = $derived(flow ? Object.values(flow.weeks).reduce((a, w) => a + w.out, 0) : 0)
+  const cashIn = $derived(flow ? Object.values(flow.weeks).reduce((a, w) => a + w.in + w.short, 0) : 0)
   /** 그 달 한도를 넘은 충전 기록(겹쳐 적은 것일 가능성이 크다) */
   const overs = $derived(overMonthly())
   /** '이번 달 이미 충전'은 라벨로 보이고, 누르면 칸이 열렸다가 Enter·칸을 벗어나면 다시 라벨로(2026-10-16 사용자) */
@@ -94,10 +95,10 @@
     <NumBox id="eff-balance" label="캐시 잔액" unit="캐시" placeholder={flow ? '0' : '없으면 비움'} value={flow ? flow.left : eff.balance}
       set={v => { if (flow && app.data) { setCashNow(getBase()?.rows ?? [], app.data.thisWeek, v) } else { eff.balance = v; saveEff() } }} />
     {#if flow}
-      <span class="ef-hint">{md(flow.first)} 주 시작 잔액 {won(eff.balance)} + 충전 기록 − 구매내역{cashOut ? ` − 구매내역에 없는 사용 ${won(cashOut)}` : ''}으로 저절로 세요. 게임 안 잔액과 다르면 여기서 고쳐 주세요. <b>이번 주 충전</b>에 적은 금액도 이미 충전한 것으로 들어가요.</span>
+      <span class="ef-hint">{md(flow.first)} 주 시작 잔액 {won(eff.balance)} + 충전 기록 − 구매내역{cashIn ? ` + 기록 밖 캐시 ${won(cashIn)}` : ''}{cashOut ? ` − 구매내역에 없는 사용 ${won(cashOut)}` : ''}으로 저절로 세요. 시작 잔액·기록 밖 캐시는 원래 있던 캐시라 0원으로 계산해요. 게임 안 잔액과 다르면 여기서 고쳐 주세요. <b>이번 주 충전</b>에 적은 금액도 이미 충전한 것으로 들어가요.</span>
       {#if cashOut}<span class="ef-hint warn">적은 잔액에 맞추려고 {won(cashOut)}캐시는 구매내역에 없이 쓴 것으로 뺐어요. 안 한 충전이나 두 주에 겹쳐 적은 충전이 있으면 아래 결산에서 주를 넘겨 지워 주세요(지워도 잔액은 그대로예요).{#if overs.length}{' '}{overs.map(o => `${o.weeks.map(w => `${md(w)} 주`).join('·')} ${o.name} ${Number(o.month.slice(5))}월 기록 ${won(o.cash)}`).join(', ')}이 한 달 한도를 넘어요.{/if}</span>{/if}
     {:else}
-      <span class="ef-hint">{eff.balance ? '잔액부터 먼저 써요. 이미 충전한 돈이라 1:1로 계산해요.' : '넥슨 캐시 잔액이 있으면 넣어 주세요. 먼저 써요.'} 아래 결산에 충전을 기록하면 잔액은 저절로 세요.</span>
+      <span class="ef-hint">{eff.balance ? '잔액부터 먼저 써요. 원래 있던 캐시라 0원으로 계산해요.' : '넥슨 캐시 잔액이 있으면 넣어 주세요. 먼저 써요.'} 아래 결산에 충전을 기록하면 잔액은 저절로 세요.</span>
     {/if}
   </div>
 

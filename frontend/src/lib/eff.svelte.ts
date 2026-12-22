@@ -206,6 +206,11 @@ interface Saved {
    * 구매내역 없이 충전 기록만 80만이라 0으로 못 고침). ch: 적을 때 그 주 충전 합계(그 뒤에 더한 충전에서는 빼지 않는다)
    */
   cashOut: Record<string, { cash: number; ch: number }>
+  /**
+   * 주 시작일 → 기록 밖에서 들어온 캐시. '지금 캐시 잔액'을 충전 기록 − 구매내역보다 많이 적었을 때 그 차이다.
+   * 다른 게임에서 남은 잔액·이벤트 등 출처를 따지지 않고 0원으로 센다(2026-12-22 사용자)
+   */
+  cashIn?: Record<string, number>
 }
 
 function fresh(): Saved {
@@ -219,7 +224,7 @@ function fresh(): Saved {
     hdOn: false, ptOn: false, ptBalance: 0, ptFrom: weekNow(),
     combo: {}, caps: {}, split: false, keep: { want: 'count', salesN: 5, sellCost: 2000, combo: {} },
     weekRoute: {},
-    kept: {}, sold: {}, holdBase: 0, cashOut: {},
+    kept: {}, sold: {}, holdBase: 0, cashOut: {}, cashIn: {},
   }
 }
 
@@ -546,7 +551,8 @@ export const whatOf = (r: Route) => [
 export function computeEff(d: State, plan: PlanResult | null, rows: Row[] = []): EffOut | null {
   // 충전 기록이 있으면 캐시 잔액은 기록으로 센다(남은 캐시는 충전한 값 그대로)
   const flow = cashFlow(rows, d.thisWeek)
-  const bal = flow ? { cash: flow.left, won: flow.leftWon, lots: flow.lots } : { cash: eff.balance, won: eff.balance, lots: undefined }
+  // 원래 있던 캐시는 0원(2026-12-22 사용자)
+  const bal = flow ? { cash: flow.left, won: flow.leftWon, lots: flow.lots } : { cash: eff.balance, won: 0, lots: eff.balance > 0 ? [{ cash: eff.balance, won: 0 }] : undefined }
   const pw = eff.usePlan ? planWeeks(d, plan) : null
   // 계획을 따르는데 이번 주 목표를 다 채웠으면 더 낼 돈이 없다
   if (eff.usePlan && plan && !plan.error && !pw) return null
@@ -978,8 +984,10 @@ export interface WeekFlow {
   /** 그 주 구매내역에 쓴 넥슨캐시와 거기 든 현금(싼 것부터) */
   used: number
   usedWon: number
-  /** 기록한 충전보다 더 쓴 캐시(1:1로 셌다) */
+  /** 기록한 충전보다 더 쓴 캐시(원래 있던 캐시로 보고 0원으로 셌다) */
   short: number
+  /** 기록 밖에서 들어온 캐시(잔액을 직접 많게 고친 만큼, 0원) */
+  in: number
   /** 구매내역에 없이 쓴 캐시(잔액을 직접 적게 고친 만큼) */
   out: number
   left: number
@@ -988,13 +996,14 @@ export interface WeekFlow {
 
 /**
  * 충전 기록을 처음 적은 주부터 이번 주까지 캐시가 어떻게 들고 났는지. 처음 잔액은 설정의 캐시 잔액(그 주 시작 때)이다.
- * 충전하고 남은 캐시는 충전한 값 그대로 다음 주로 넘어가고, 먼저 충전한 것부터 쓴다. 기록이 없으면 null
+ * 충전하고 남은 캐시는 충전한 값 그대로 다음 주로 넘어가고, 싼 것부터 쓴다. 기록이 없으면 null.
+ * 처음 잔액·기록보다 더 쓴 몫·기록 밖 캐시는 출처를 따지지 않고 0원이다(2026-12-22 사용자: 효율표는 입력한 충전·쓴 금액·회수만 센다)
  */
 export function cashFlow(rows: Row[], thisWeek: string) {
   const ws = Object.keys(eff.charges).filter(w => eff.charges[w].length).sort()
   if (!ws.length) return null
   const first = ws[0]
-  const q: { cash: number; won: number }[] = eff.balance > 0 ? [{ cash: eff.balance, won: eff.balance }] : []
+  const q: { cash: number; won: number }[] = eff.balance > 0 ? [{ cash: eff.balance, won: 0 }] : []
   const spent = new Map<string, number>()
   for (const r of rows) {
     if (isShop(r)) continue
@@ -1010,12 +1019,14 @@ export function cashFlow(rows: Row[], thisWeek: string) {
     const used = spent.get(w) ?? 0
     // 가진 캐시는 싼 것부터 쓴다(포인트로 충전한 0원 캐시가 먼저, 2026-11-08 사용자)
     const have = sum('cash'), won = takeLots(q, Math.min(used, have)), need = Math.max(0, used - have)
+    const inn = eff.cashIn?.[w] ?? 0
+    if (inn > 0) q.push({ cash: inn, won: 0 })
     const charged = ch.reduce((a, c) => a + c.cash, 0), o = eff.cashOut[w]
     const out = o ? Math.min(o.cash, Math.max(0, sum('cash') - Math.max(0, charged - o.ch))) : 0
     takeLots(q, out)
     weeks[w] = {
       start, charged, chargedWon: ch.reduce((a, c) => a + c.cash * (1 - c.off / 100), 0),
-      used, usedWon: won + need, short: need, out, left: sum('cash'), leftWon: sum('won'),
+      used, usedWon: won, short: need, in: inn, out, left: sum('cash'), leftWon: sum('won'),
     }
   }
   const last = weeks[thisWeek] ?? Object.values(weeks).at(-1)
@@ -1023,11 +1034,12 @@ export function cashFlow(rows: Row[], thisWeek: string) {
 }
 
 /**
- * 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 충전·구매 기록은 그대로 두고 흐름의 시작값을 맞춘다.
- * 시작값을 0까지 내려도 남으면 나머지는 이번 주에 구매내역 없이 쓴 캐시로 둔다(cashOut). 올릴 때는 그것부터 되돌린다
+ * 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 충전·구매 기록과 지난 주 시작 잔액은 그대로 두고 이번 주에서 맞춘다.
+ * 많게 적으면 차이는 기록 밖에서 들어온 캐시(cashIn, 0원), 적게 적으면 구매내역에 없이 쓴 캐시(cashOut). 반대쪽에 전에 적은 것부터 되돌린다
  */
 export function setCashNow(rows: Row[], thisWeek: string, v: number) {
   v = Math.max(0, Math.round(v))
+  const ins = (eff.cashIn ??= {})
   for (const w of Object.keys(eff.cashOut).sort().reverse()) {
     const f = cashFlow(rows, thisWeek)
     if (!f || f.left >= v) break
@@ -1035,16 +1047,15 @@ export function setCashNow(rows: Row[], thisWeek: string, v: number) {
     if (keep > 0) eff.cashOut[w].cash = keep
     else delete eff.cashOut[w]
   }
-  // 기록보다 더 쓴 주가 있으면 올린 시작값이 그 모자란 몫부터 메우니 그만큼 더 올린다(2026-12-21 다른 게임 잔액으로 산 주)
-  for (let i = 0; i < 5; i++) {
-    const f = cashFlow(rows, thisWeek), left = f?.left ?? eff.balance
-    if (Math.abs(Math.round(v) - left) < 1) break
-    const short = f && left < v ? Object.values(f.weeks).reduce((a, w) => a + w.short, 0) : 0
-    const next = Math.max(0, eff.balance + Math.round(v) - left + short)
-    if (next === eff.balance) break
-    eff.balance = next
+  for (const w of Object.keys(ins).sort().reverse()) {
+    const f = cashFlow(rows, thisWeek)
+    if (!f || f.left <= v) break
+    const keep = ins[w] - (f.left - v)
+    if (keep > 0) ins[w] = keep
+    else delete ins[w]
   }
   const f = cashFlow(rows, thisWeek), x = f?.weeks[thisWeek]
+  if (f && x && v - f.left >= 1) ins[thisWeek] = (ins[thisWeek] ?? 0) + v - f.left
   if (f && x && f.left - v >= 1) eff.cashOut[thisWeek] = { cash: x.out + f.left - v, ch: x.charged }
   saveEff()
 }
