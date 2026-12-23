@@ -111,7 +111,7 @@
       </div>
     {/if}
     {#if L.flow}
-      <em class="note">이 주 시작 잔액 {won(L.flow.start)}캐시 + 충전 {won(L.flow.charged)}캐시 − 구매 {won(L.flow.used)}캐시{L.flow.in ? ` + 기록 밖 캐시 ${won(L.flow.in)}캐시` : ''}{L.flow.out ? ` − 구매내역에 없는 사용 ${won(L.flow.out)}캐시` : ''} = 다음 주로 {won(L.flow.left)}캐시(충전한 값 그대로 넘어가요)
+      <em class="note">이 주 시작 잔액 {won(L.flow.start)}캐시 + 충전 {won(L.flow.charged)}캐시 − 구매 {won(L.flow.used)}캐시{L.flow.in ? ` + 기록 밖 캐시 ${won(L.flow.in)}캐시` : ''}{L.flow.out ? ` − 구매내역에 없는 사용 ${won(L.flow.out)}캐시` : ''}{L.flow.fix ? ` ${L.flow.fix > 0 ? '+' : '−'} 적은 잔액에 맞춤 ${won(Math.abs(L.flow.fix))}캐시` : ''} = 다음 주로 {won(L.flow.left)}캐시(충전한 값 그대로 넘어가요)
         {#if L.flow.short}<b class="warn">기록한 충전보다 {won(L.flow.short)}캐시 더 썼어요. 원래 있던 캐시로 보고 0원으로 셌어요. 빠진 충전이면 넣어 주세요.</b>{/if}</em>
     {/if}
 {/snippet}

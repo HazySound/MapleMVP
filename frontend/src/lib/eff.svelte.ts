@@ -211,6 +211,11 @@ interface Saved {
    * 다른 게임에서 남은 잔액·이벤트 등 출처를 따지지 않고 0원으로 센다(2026-12-22 사용자)
    */
   cashIn?: Record<string, number>
+  /**
+   * 2번 칸에 마지막으로 적은 '지금 캐시 잔액'과 적은 시각. 그 순간까지는 이 값이 맞다고 보고(그 전 모자란 몫·계산은 끊는다),
+   * 그 뒤에 적은 충전은 더하고 그 뒤에 산 것(구매내역 id의 산 시각)은 뺀다(2026-12-23 사용자: 798 + 20만 = 200,798)
+   */
+  cashNow?: { week: string; at: number; cash: number }
 }
 
 function fresh(): Saved {
@@ -992,6 +997,8 @@ export interface WeekFlow {
   in: number
   /** 구매내역에 없이 쓴 캐시(잔액을 직접 적게 고친 만큼) */
   out: number
+  /** 적은 '지금 캐시 잔액'에 맞춘 만큼(+면 기록 밖 캐시 0원으로 더함, −면 뺌). 그 주가 아니면 0 */
+  fix: number
   left: number
   leftWon: number
 }
@@ -1006,59 +1013,72 @@ export function cashFlow(rows: Row[], thisWeek: string) {
   if (!ws.length) return null
   const first = ws[0]
   const q: { cash: number; won: number }[] = eff.balance > 0 ? [{ cash: eff.balance, won: 0 }] : []
-  const spent = new Map<string, number>()
+  const spent = new Map<string, Row[]>()
   for (const r of rows) {
     if (isShop(r)) continue
     const w = weekStart(r.date)
-    if (w >= first) spent.set(w, (spent.get(w) ?? 0) + r.price)
+    if (w >= first) spent.set(w, [...(spent.get(w) ?? []), r])
   }
   const sum = (k: 'cash' | 'won') => q.reduce((a, x) => a + x[k], 0)
+  // 가진 캐시는 싼 것부터 쓴다(포인트로 충전한 0원 캐시가 먼저, 2026-11-08 사용자). 가진 것보다 더 쓴 몫은 0원
+  const pay = (n: number) => { const have = sum('cash'); return { won: takeLots(q, Math.min(n, have)), need: Math.max(0, n - have) } }
+  const pushAll = (cs: Charge[]) => { for (const c of cs) q.push({ cash: c.cash, won: c.cash * (1 - c.off / 100) }) }
+  const now = eff.cashNow && eff.cashNow.week >= first && eff.cashNow.week <= thisWeek ? eff.cashNow : null
   const weeks: Record<string, WeekFlow> = {}
   for (let w = first; w <= thisWeek; w = addDays(w, 7)) {
     const start = sum('cash')
     const ch = (eff.charges[w] ?? []).filter(c => c.cash > 0)
-    for (const c of ch) q.push({ cash: c.cash, won: c.cash * (1 - c.off / 100) })
-    const used = spent.get(w) ?? 0
-    // 가진 캐시는 싼 것부터 쓴다(포인트로 충전한 0원 캐시가 먼저, 2026-11-08 사용자)
-    const have = sum('cash'), won = takeLots(q, Math.min(used, have)), need = Math.max(0, used - have)
+    const rs = spent.get(w) ?? []
+    // 잔액을 적은 주는 적은 순간으로 나눈다: 그 뒤에 적은 충전(id 시각), 그 뒤에 산 것(산 시각)만 뒤로
+    const at = now?.week === w ? now.at : Infinity
+    const after = (t: number | null) => t != null && t >= at
+    const chB = ch.filter(c => !after(chargeTime(c.id))), chA = ch.filter(c => after(chargeTime(c.id)))
+    const rB = rs.filter(r => !after(rowTime(r))), rA = rs.filter(r => after(rowTime(r)))
+    pushAll(chB)
+    const b = pay(rB.reduce((a, r) => a + r.price, 0))
     const inn = eff.cashIn?.[w] ?? 0
     if (inn > 0) q.push({ cash: inn, won: 0 })
     const charged = ch.reduce((a, c) => a + c.cash, 0), o = eff.cashOut[w]
     const out = o ? Math.min(o.cash, Math.max(0, sum('cash') - Math.max(0, charged - o.ch))) : 0
     takeLots(q, out)
+    let fix = 0, won = b.won, need = b.need
+    if (at !== Infinity) {
+      // 적은 잔액이 맞다. 그 전에 모자랐던 몫은 끊는다(원래 있던 캐시, 0원)
+      fix = now!.cash - sum('cash')
+      if (fix > 0) q.push({ cash: fix, won: 0 })
+      else takeLots(q, -fix)
+      need = 0
+      pushAll(chA)
+      const a = pay(rA.reduce((s, r) => s + r.price, 0))
+      won += a.won; need = a.need
+    }
     weeks[w] = {
       start, charged, chargedWon: ch.reduce((a, c) => a + c.cash * (1 - c.off / 100), 0),
-      used, usedWon: won, short: need, in: inn, out, left: sum('cash'), leftWon: sum('won'),
+      used: rs.reduce((a, r) => a + r.price, 0), usedWon: won, short: need, in: inn, out, fix, left: sum('cash'), leftWon: sum('won'),
     }
   }
   const last = weeks[thisWeek] ?? Object.values(weeks).at(-1)
-  return { first, weeks, left: last?.left ?? 0, leftWon: last?.leftWon ?? 0, lots: q.map(x => ({ ...x })) }
+  return { first, weeks, left: last?.left ?? 0, leftWon: last?.leftWon ?? 0, lots: q.map(x => ({ ...x })), now }
+}
+
+/** 충전 기록 id에 든 적은 시각('ch' + Date.now() 36진수 8자리). 없으면 null */
+function chargeTime(id: string): number | null {
+  const t = id.startsWith('ch') ? parseInt(id.slice(2, 10), 36) : NaN
+  return t > 1.5e12 && t < 4e12 ? t : null
+}
+/** 구매내역 id에 든 산 시각(앞 2자리 뒤 yyyymmddhhmmss, 한국 시각). 없으면 null */
+function rowTime(r: Row): number | null {
+  const m = /^\d{2}(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(r.id ?? '')
+  const t = m ? Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}+09:00`) : NaN
+  return Number.isFinite(t) ? t : null
 }
 
 /**
- * 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 충전·구매 기록과 지난 주 시작 잔액은 그대로 두고 이번 주에서 맞춘다.
- * 많게 적으면 차이는 기록 밖에서 들어온 캐시(cashIn, 0원), 적게 적으면 구매내역에 없이 쓴 캐시(cashOut). 반대쪽에 전에 적은 것부터 되돌린다
+ * 2번 칸에서 '지금 캐시 잔액'을 게임 값으로 고친다. 적은 값과 시각을 남기고, 그 뒤 충전·구매만 더하고 뺀다(cashNow).
+ * 충전·구매 기록과 지난 주는 그대로 둔다
  */
-export function setCashNow(rows: Row[], thisWeek: string, v: number) {
-  v = Math.max(0, Math.round(v))
-  const ins = (eff.cashIn ??= {})
-  for (const w of Object.keys(eff.cashOut).sort().reverse()) {
-    const f = cashFlow(rows, thisWeek)
-    if (!f || f.left >= v) break
-    const keep = (f.weeks[w]?.out ?? 0) - (v - f.left)
-    if (keep > 0) eff.cashOut[w].cash = keep
-    else delete eff.cashOut[w]
-  }
-  for (const w of Object.keys(ins).sort().reverse()) {
-    const f = cashFlow(rows, thisWeek)
-    if (!f || f.left <= v) break
-    const keep = ins[w] - (f.left - v)
-    if (keep > 0) ins[w] = keep
-    else delete ins[w]
-  }
-  const f = cashFlow(rows, thisWeek), x = f?.weeks[thisWeek]
-  if (f && x && v - f.left >= 1) ins[thisWeek] = (ins[thisWeek] ?? 0) + v - f.left
-  if (f && x && f.left - v >= 1) eff.cashOut[thisWeek] = { cash: x.out + f.left - v, ch: x.charged }
+export function setCashNow(_rows: Row[], thisWeek: string, v: number) {
+  eff.cashNow = { week: thisWeek, at: Date.now(), cash: Math.max(0, Math.round(v)) }
   saveEff()
 }
 
@@ -1085,9 +1105,11 @@ export function weekChargedBefore(key: string): [string, number][] {
 /** 이번 주 충전을 정한다(그 결제수단의 이번 달 기록을 한 줄로). 지난 달 한도로 한 충전은 그대로 둔다. 할인율은 지금 설정 값 */
 export function setWeekCharge(key: string, v: number) {
   const w = weekNow()
+  // 금액만 고치면 처음 적은 시각(id)을 지킨다. 적은 잔액(cashNow)보다 앞인지 뒤인지를 id 시각으로 센다
+  const was = eff.charges[w]?.find(c => c.key === key && c.month === thisMonth())?.id
   eff.charges[w] = (eff.charges[w] ?? []).filter(c => c.key !== key || c.month !== thisMonth())
   if (!eff.charges[w].length) delete eff.charges[w]
-  if (v > 0) addCharge(w, { key, cash: Math.round(v) })
+  if (v > 0) addCharge(w, { key, cash: Math.round(v), ...(was ? { id: was } : {}) })
   else saveEff()
 }
 

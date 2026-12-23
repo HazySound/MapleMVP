@@ -91,12 +91,14 @@
 
   <div class="ef-field">
     <label for="eff-balance">{flow ? '지금 캐시 잔액' : '캐시 잔액'}</label>
-    <!-- 충전 기록이 있으면 칸은 지금 잔액. 고치면 기록을 시작한 주의 처음 잔액을 거꾸로 맞춘다(2026-11-01 문의: 처음 잔액 칸이라 헷갈림) -->
+    <!-- 충전 기록이 있으면 칸은 지금 잔액. 고치면 적은 값과 시각을 남기고 그 뒤 충전·구매만 더하고 뺀다(2026-12-23 사용자) -->
     <NumBox id="eff-balance" label="캐시 잔액" unit="캐시" placeholder={flow ? '0' : '없으면 비움'} value={flow ? flow.left : eff.balance}
       set={v => { if (flow && app.data) { setCashNow(getBase()?.rows ?? [], app.data.thisWeek, v) } else { eff.balance = v; saveEff() } }} />
-    {#if flow}
+    {#if flow?.now}
+      <span class="ef-hint">{new Date(flow.now.at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}에 적은 잔액 {won(flow.now.cash)} + 그 뒤에 적은 충전 − 그 뒤에 산 것으로 저절로 세요. 적기 전 일은 다시 따지지 않아요. 게임 안 잔액과 다르면 다시 적어 주세요. <b>이번 주 충전</b>에 적은 금액도 이미 충전한 것으로 들어가요.</span>
+    {:else if flow}
       <span class="ef-hint">{md(flow.first)} 주 시작 잔액 {won(eff.balance)} + 충전 기록 − 구매내역{cashIn ? ` + 기록 밖 캐시 ${won(cashIn)}` : ''}{cashOut ? ` − 구매내역에 없는 사용 ${won(cashOut)}` : ''}으로 저절로 세요. 시작 잔액·기록 밖 캐시는 원래 있던 캐시라 0원으로 계산해요. 게임 안 잔액과 다르면 여기서 고쳐 주세요. <b>이번 주 충전</b>에 적은 금액도 이미 충전한 것으로 들어가요.</span>
-      {#if cashOut}<span class="ef-hint warn">적은 잔액에 맞추려고 {won(cashOut)}캐시는 구매내역에 없이 쓴 것으로 뺐어요. 안 한 충전이나 두 주에 겹쳐 적은 충전이 있으면 아래 결산에서 주를 넘겨 지워 주세요(지워도 잔액은 그대로예요).{#if overs.length}{' '}{overs.map(o => `${o.weeks.map(w => `${md(w)} 주`).join('·')} ${o.name} ${Number(o.month.slice(5))}월 기록 ${won(o.cash)}`).join(', ')}이 한 달 한도를 넘어요.{/if}</span>{/if}
+      {#if flow && !flow.now && cashOut}<span class="ef-hint warn">적은 잔액에 맞추려고 {won(cashOut)}캐시는 구매내역에 없이 쓴 것으로 뺐어요. 안 한 충전이나 두 주에 겹쳐 적은 충전이 있으면 아래 결산에서 주를 넘겨 지워 주세요(지워도 잔액은 그대로예요).{#if overs.length}{' '}{overs.map(o => `${o.weeks.map(w => `${md(w)} 주`).join('·')} ${o.name} ${Number(o.month.slice(5))}월 기록 ${won(o.cash)}`).join(', ')}이 한 달 한도를 넘어요.{/if}</span>{/if}
     {:else}
       <span class="ef-hint">{eff.balance ? '잔액부터 먼저 써요. 원래 있던 캐시라 0원으로 계산해요.' : '넥슨 캐시 잔액이 있으면 넣어 주세요. 먼저 써요.'} 아래 결산에 충전을 기록하면 잔액은 저절로 세요.</span>
     {/if}

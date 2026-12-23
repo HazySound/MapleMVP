@@ -12,7 +12,7 @@ afterAll(() => { vi.useRealTimers() })
 
 describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 문의)', () => {
   beforeEach(() => {
-    Object.assign(eff, { balance: 0, cashOut: {}, outside: {}, charges: {
+    Object.assign(eff, { balance: 0, cashOut: {}, cashIn: {}, cashNow: undefined, outside: {}, charges: {
       '2026-10-29': [ch('a', 'culture', 200_000, '2026-10'), ch('b', 'book', 200_000, '2026-10')],
       '2026-11-12': [ch('c', 'culture', 200_000, '2026-11'), ch('d', 'book', 200_000, '2026-11')],
     } })
@@ -39,6 +39,24 @@ describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 
     }
   })
 
+  it('잔액을 적은 뒤에 적은 충전은 그대로 더하고, 그 뒤에 산 것만 뺀다 (2026-12-23 사용자: 798 + 20만 = 200,798)', () => {
+    // 12/11 11:00(KST) 구매 801,212(기록 80만) → 1,212 모자람. 12/11 12:00(지금)에 798을 적는다
+    const rows: any[] = [{ date: '2026-12-11', item: 'x', price: 801_212, id: '05202612111100000000000001' }]
+    expect(left(rows)).toBe(0)
+    setCashNow(rows, W, 798)
+    vi.advanceTimersByTime(60_000)
+    setWeekCharge('book', 200_000)
+    expect(left(rows)).toBe(200_798)
+    // 적기 전에 산 것을 나중에 불러와도 두 번 빠지지 않고, 적은 뒤에 산 것만 빠진다
+    rows.push({ date: '2026-12-11', item: 'y', price: 500, id: '05202612111130000000000001' })
+    expect(left(rows)).toBe(200_798)
+    rows.push({ date: '2026-12-11', item: 'z', price: 5_900, id: '05202612111203000000000001' })
+    expect(left(rows)).toBe(194_898)
+    // 적은 뒤에 한 충전을 지우면 그만큼 빠진다(5,900이 모자라 0)
+    setWeekCharge('book', 0)
+    expect(left(rows)).toBe(0)
+  })
+
   it('처음 잔액은 0원으로 센다 (2026-12-22)', () => {
     eff.balance = 50_000
     const f = cashFlow([{ date: '2026-10-30', item: 'x', price: 50_000 }], W)!
@@ -63,7 +81,6 @@ describe('지금 캐시 잔액을 충전 기록보다 적게 적기 (2026-12-11 
     setCashNow([], W, 300_000)
     removeCharge('2026-10-29', 'a'); removeCharge('2026-10-29', 'b')
     expect(left()).toBe(300_000)
-    expect(eff.cashOut[W].cash).toBe(100_000)
   })
 })
 
